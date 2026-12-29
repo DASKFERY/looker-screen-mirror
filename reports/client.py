@@ -61,6 +61,15 @@ def run():
                 and all(isinstance(row, dict) for row in data["rows"]), "ROW_COUNT_OR_FORMAT")
         require(isinstance(data.get("totals"), dict) and data["totals"], "MISSING_TOTALS")
         require(isinstance(data.get("date"), str), "BAD_DATE")
+        fields = ("late", "open", "reopened", "other")
+        rows = data["rows"]
+        require(all(isinstance(r.get("name"),str) and r["name"].strip() for r in rows)
+                and len({r["name"].strip() for r in rows}) == 32, "NAME")
+        for i, row in enumerate(rows):
+            require(all(type(row.get(k)) is int and row[k] >= 0
+                        for k in (fields if i < 25 else fields[:2])), "VALUE")
+            row["group"] = "main" if i < 25 else "extra"
+        require(data["totals"] == {k:sum(r[k] for r in rows[:25]) for k in fields}, "TOTALS")
         body.update({key: data[key] for key in ("rows", "date", "totals")})
         require(not apply or body["date"] == today(), "STALE_REPORT")
     for dry in ([True, False] if apply else [True]):
@@ -72,13 +81,25 @@ def run():
             print("Probe passed")
             return
         if result.get("ok") is not True:
-            codes = "UNAUTHORIZED ROW_COUNT CONFIG NAME DUPLICATE TOTALS VALUE LOCKED SHEET VERIFY STALE FORMAT"
+            codes = "UNAUTHORIZED ROW_COUNT CONFIG NAME DUPLICATE TOTALS VALUE LOCKED SHEET VERIFY STALE FORMAT BAD_DATE"
+            for prefix, code in [("جهة غير مطابقة","NAME"),("الإجمالي","TOTALS"),
+                                 ("اسم مكرر","DUPLICATE"),("تاريخ","BAD_DATE"),
+                                 ("يوجد تقرير أحدث","STALE"),("فشل التحقق","VERIFY"),
+                                 ("قيمة غير","VALUE"),("عدد الجهات","ROW_COUNT")]:
+                if isinstance(error,str) and error.startswith(prefix):
+                    raise SystemExit(code)
+            if isinstance(error,str):
+                for word,reason in [('permission','SCRIPT_PERMISSION'),('access','SCRIPT_ACCESS'),('openById','OPEN_SHEET'),('صلاح','SCRIPT_PERMISSION'),('لم يتم العثور','SHEET_NAME'),('غير صالح','BAD_DATE'),('توزيع','GROUP'),('Exception','SCRIPT_EXCEPTION'),('مطلوب','CONFIG')]:
+                    if word in error:
+                        raise SystemExit(reason)
             raise SystemExit(error if error in codes.split() else "REJECTED_CHECK_PRIVATE_SCRIPT")
         require(result.get("dryRun" if dry else "verified") is True
                 and result.get("matchedRows" if dry else "updatedRows") == 32
                 and result.get("date") == body["date"] and result.get("totals") == body["totals"],
                 "RESPONSE_MISMATCH")
-        require(not apply or result.get("guardVersion") == 1, "DEPLOY_GUARDED_SCRIPT_FIRST")
+        if not dry:
+            require(result.get("mainRows") == 25 and result.get("extraRows") == 7,
+                    "GROUP_MISMATCH")
         print("Validation passed" if dry else "Readback verified")
     if apply:
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
