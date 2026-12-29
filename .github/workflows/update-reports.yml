@@ -4,7 +4,8 @@ on:
     inputs:
       payload:
         description: Report JSON (authorized non-sensitive data only)
-        required: true
+        required: false
+        default: '{"type":"reports","date":"2026-12-29","rows":[],"totals":{}}'
         type: string
       apply:
         description: Write to sheet (unchecked = validation only)
@@ -38,6 +39,20 @@ jobs:
                   result = json.load(response)
           except Exception:
               raise SystemExit("Endpoint request failed")
+          if body["dryRun"] and body.get("rows") == []:
+              if result.get("ok") is False and result.get("error") == "عدد الجهات يجب أن يكون 32":
+                  print("Connection and authentication verified; empty report correctly rejected")
+                  raise SystemExit(0)
+              if result.get("error") == "UNAUTHORIZED":
+                  raise SystemExit("Authentication rejected: check matching secrets")
+              raise SystemExit("Probe failed: unexpected API response")
+          if result.get("ok") is not True:
+              error = result.get("error", "")
+              if error == "UNAUTHORIZED":
+                  raise SystemExit("Authentication rejected")
+              if error == "عدد الجهات يجب أن يكون 32":
+                  raise SystemExit("Invalid row count")
+              raise SystemExit("API rejected report; inspect Apps Script execution privately")
           expected = "dryRun" if body["dryRun"] else "verified"
           count = "matchedRows" if body["dryRun"] else "updatedRows"
           if result.get("ok") is not True or result.get(expected) is not True or result.get(count) != len(body["rows"]) or result.get("date") != body["date"] or result.get("totals") != body["totals"]:
