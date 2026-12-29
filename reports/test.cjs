@@ -26,4 +26,3 @@ fail=true;assert.throws(()=>run(body));assert.equal(grid[0][1],-1);fail=false;
 assert.equal(run(body).verified,true);
 assert.ok(grid.slice(25).every(r=>r[3]===-1&&r[4]===-1));
 console.log('Sheet safeguards passed');
-
