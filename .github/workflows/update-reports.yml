@@ -1,0 +1,46 @@
+name: Update reports
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: Report JSON (authorized non-sensitive data only)
+        required: true
+        type: string
+      apply:
+        description: Write to sheet (unchecked = validation only)
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: reports-update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate or update reports
+        env:
+          REPORTS_ENDPOINT: ${{ secrets.REPORTS_ENDPOINT }}
+          REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+          REPORT_PAYLOAD: ${{ inputs.payload }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          python - <<'PY'
+          import os, json, urllib.request
+          body = json.loads(os.environ["REPORT_PAYLOAD"])
+          body["token"] = os.environ["REPORTS_TOKEN"]
+          body["dryRun"] = os.environ["APPLY"].lower() != "true"
+          if not body["token"] or not os.environ["REPORTS_ENDPOINT"]:
+              raise SystemExit("Missing configuration")
+          req = urllib.request.Request(os.environ["REPORTS_ENDPOINT"], data=json.dumps(body).encode(), headers={"Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=90) as response:
+                  result = json.load(response)
+          except Exception:
+              raise SystemExit("Endpoint request failed")
+          expected = "dryRun" if body["dryRun"] else "verified"
+          count = "matchedRows" if body["dryRun"] else "updatedRows"
+          if result.get("ok") is not True or result.get(expected) is not True or result.get(count) != len(body["rows"]) or result.get("date") != body["date"] or result.get("totals") != body["totals"]:
+              raise SystemExit("Validation or write verification failed")
+          print("Validation passed" if body["dryRun"] else "Write verified")
+          PY
