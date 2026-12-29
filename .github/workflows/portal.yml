@@ -1,7 +1,7 @@
 name: Private portal
 on:
   schedule:
-    - cron: '3-59/5 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - id: inbox
         name: Receive pending report
-        env: &portal
+        env:
           PORTAL_ACCESS: ${{ secrets.PORTAL_ACCESS }}
           PORTAL_AGENT: ${{ secrets.PORTAL_AGENT }}
         run: python reports/portal.py claim
@@ -44,7 +44,9 @@ jobs:
         run: python reports/portal.py write
       - name: Record write confirmation
         if: steps.write.outputs.verified == 'true'
-        env: *portal
+        env:
+          PORTAL_ACCESS: ${{ secrets.PORTAL_ACCESS }}
+          PORTAL_AGENT: ${{ secrets.PORTAL_AGENT }}
         run: python reports/portal.py screens
       - id: refresh
         name: Publish and confirm screen deployment
