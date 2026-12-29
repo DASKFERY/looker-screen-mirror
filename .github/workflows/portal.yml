@@ -1,65 +1,53 @@
-name: Private portal
-on:
-  schedule:
-    - cron: '*/5 * * * *'
-  workflow_dispatch:
+name: Private portal test
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: write
 concurrency:
   group: private-report-portal
   cancel-in-progress: false
 jobs:
-  process:
-    if: github.ref == 'refs/heads/main'
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - id: inbox
-        name: Receive pending report
+      - run: python -m pip install PyMuPDF==1.28.2
+      - name: Confirm private upload, exclusive claim and report validation
         env:
           PORTAL_ACCESS: ${{ secrets.PORTAL_ACCESS }}
           PORTAL_AGENT: ${{ secrets.PORTAL_AGENT }}
-        run: python reports/portal.py claim
-      - name: Install PDF reader
-        if: steps.inbox.outputs.received == 'true'
-        run: "python -m pip install --only-binary=:all: PyMuPDF==1.28.2"
-      - id: parse
-        name: Validate private PDF
-        if: steps.inbox.outputs.received == 'true'
-        env:
           PORTAL_MAPPING: ${{ secrets.PORTAL_MAPPING }}
-        run: |
-          ulimit -v 1048576
-          timeout 60 python reports/pdf_report.py "$RUNNER_TEMP/input.pdf" "$RUNNER_TEMP/payload.json" >/dev/null 2>&1
-      - id: write
-        name: Validate, apply and verify
-        if: steps.inbox.outputs.received == 'true'
-        env:
           REPORTS_ENDPOINT: ${{ secrets.REPORTS_ENDPOINT }}
           REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
-        run: python reports/portal.py write
-      - name: Record write confirmation
-        if: steps.write.outputs.verified == 'true'
-        env:
-          PORTAL_ACCESS: ${{ secrets.PORTAL_ACCESS }}
-          PORTAL_AGENT: ${{ secrets.PORTAL_AGENT }}
-        run: python reports/portal.py screens
-      - id: refresh
-        name: Publish and confirm screen deployment
-        if: steps.write.outputs.verified == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python reports/portal.py refresh
-      - name: Return safe status to portal
-        if: always() && steps.inbox.outputs.received == 'true'
-        env:
-          PORTAL_ACCESS: ${{ secrets.PORTAL_ACCESS }}
-          PORTAL_AGENT: ${{ secrets.PORTAL_AGENT }}
-          PARSE: ${{ steps.parse.outcome }}
-          WRITE: ${{ steps.write.outcome }}
-          REFRESH: ${{ steps.refresh.outcome }}
-        run: python reports/portal.py finish
+          PART0: ${{ secrets.HAIL_TEST_0 }}
+          PART1: ${{ secrets.HAIL_TEST_1 }}
+          PART2: ${{ secrets.HAIL_TEST_2 }}
+          PART3: ${{ secrets.HAIL_TEST_3 }}
+        run: |
+          cd reports
+          python - <<'PY'
+          import portal as p, client, os, base64, subprocess, sys
+          origin=p.URL.split('/api/')[0]
+          pdf=base64.b64decode(''.join(os.environ['PART'+str(i)] for i in range(4)))
+          h={'OAI-Sites-Authorization':'Bearer '+os.environ['PORTAL_ACCESS'],'Content-Type':'application/pdf','X-Upload':'report','Origin':origin}
+          try:
+              with p.call(origin+'/api/report',h,pdf) as r:
+                  assert r.status==200
+              print('Upload accepted')
+              p.portal('claim')
+              assert (p.ROOT/'input.pdf').read_bytes()==pdf
+              print('File round trip verified')
+              with p.call(p.URL,{'OAI-Sites-Authorization':h['OAI-Sites-Authorization'],'X-Agent':os.environ['PORTAL_AGENT'],'X-Op':'claim'},b'') as r:
+                  assert r.status==204
+              out=p.ROOT/'check.json'
+              subprocess.run([sys.executable,'pdf_report.py',p.ROOT/'input.pdf',out],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+              os.environ.update(REPORTS_PAYLOAD=out.read_text(),USE_SECRET='true',APPLY='false')
+              client.run()
+              p.portal('tested')
+              print('Status confirmed')
+          except Exception as exc:
+              print('Check failed',type(exc).__name__,getattr(exc,'code',0))
+              if p.ID.exists():p.portal('failed')
+              sys.exit(1)
+          PY
