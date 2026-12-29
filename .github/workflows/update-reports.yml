@@ -7,6 +7,10 @@ on:
         required: false
         default: '{"type":"reports","date":"2026-12-29","rows":[],"totals":{}}'
         type: string
+      use_secret:
+        description: Use report stored in REPORTS_PAYLOAD secret
+        type: boolean
+        default: false
       apply:
         description: Write to sheet (unchecked = validation only)
         type: boolean
@@ -25,10 +29,18 @@ jobs:
           REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
           REPORT_PAYLOAD: ${{ inputs.payload }}
           APPLY: ${{ inputs.apply }}
+          USE_SECRET: ${{ inputs.use_secret }}
+          PRIVATE_PAYLOAD: ${{ secrets.REPORTS_PAYLOAD }}
         run: |
           python - <<'PY'
           import os, json, urllib.request
-          body = json.loads(os.environ["REPORT_PAYLOAD"])
+          try:
+              raw = os.environ["PRIVATE_PAYLOAD"] if os.environ["USE_SECRET"].lower() == "true" else os.environ["REPORT_PAYLOAD"]
+              body = json.loads(raw)
+          except Exception:
+              raise SystemExit("Invalid or missing report JSON")
+          if os.environ["APPLY"].lower() == "true" and os.environ["USE_SECRET"].lower() != "true":
+              raise SystemExit("Writing requires private payload")
           body["token"] = os.environ["REPORTS_TOKEN"]
           body["dryRun"] = os.environ["APPLY"].lower() != "true"
           if not body["token"] or not os.environ["REPORTS_ENDPOINT"]:
